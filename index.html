@@ -1,0 +1,1198 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>🚦 신호등 말 경주 3D! (카트라이더 뷰)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Jua&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Jua', sans-serif;
+            touch-action: manipulation;
+            user-select: none;
+            -webkit-user-select: none;
+            overflow: hidden;
+            margin: 0;
+            padding: 0;
+            background-color: #87CEEB;
+        }
+
+        /* 3D 캔버스 전체 화면 배치 */
+        #game-canvas-container {
+            position: fixed;
+            inset: 0;
+            z-index: 0;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        /* 신호등 등장/퇴장 트랜지션 */
+        .traffic-light-box {
+            transition: transform 0.5s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.3s ease;
+        }
+        .traffic-hidden {
+            transform: translateY(-150%) translateX(-50%);
+            opacity: 0;
+            pointer-events: none;
+        }
+        .traffic-visible {
+            transform: translateY(0) translateX(-50%);
+            opacity: 1;
+        }
+
+        /* 스피드 라인 효과 (질주 시) */
+        @keyframes speedPulse {
+            0%, 100% { box-shadow: inset 0 0 30px rgba(255, 255, 255, 0.2); }
+            50% { box-shadow: inset 0 0 70px rgba(255, 235, 59, 0.6); }
+        }
+        .speed-effect {
+            animation: speedPulse 0.25s infinite;
+        }
+
+        /* 버튼 3D 입체 효과 */
+        .btn-3d {
+            transition: all 0.1s;
+            box-shadow: 0 6px 0 rgba(0,0,0,0.25);
+        }
+        .btn-3d:active {
+            transform: translateY(4px);
+            box-shadow: 0 2px 0 rgba(0,0,0,0.25);
+        }
+    </style>
+</head>
+<body class="w-full h-screen flex flex-col justify-between relative overflow-hidden">
+
+    <!-- 0. 3D 렌더링 캔버스 컨테이너 -->
+    <div id="game-canvas-container"></div>
+
+    <!-- 스피드 효과 오버레이 -->
+    <div id="speed-overlay" class="absolute inset-0 pointer-events-none opacity-0 transition-opacity duration-200 speed-effect z-10"></div>
+
+    <!-- 1. 시작 화면 (오버레이 모달) -->
+    <div id="start-screen" class="absolute inset-0 z-50 flex flex-col items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+        <div class="bg-white rounded-3xl p-6 max-w-md w-full text-center shadow-2xl border-4 border-amber-400">
+            <div class="text-5xl mb-2">🚦🐎💨</div>
+            <h1 class="text-3xl sm:text-4xl text-amber-600 mb-2 tracking-wide">신호등 말 경주 3D!</h1>
+            <p class="text-gray-600 text-base sm:text-lg mb-4 leading-snug">
+                구불구불 신나는 3D 트랙을 달려요!<br>
+                <span class="text-red-500 font-bold">빨간불</span>이 켜지면 <span class="underline">얼음!</span> 움직이면 뒤로 가요!
+            </p>
+
+            <!-- 난이도 선택 -->
+            <div class="mb-5">
+                <p class="text-sm text-gray-500 mb-2">연령별 난이도 선택</p>
+                <div class="grid grid-cols-2 gap-3">
+                    <button id="btn-easy" onclick="selectDifficulty('easy')" class="py-3 px-4 rounded-2xl border-2 border-green-500 bg-green-100 text-green-800 text-lg font-bold shadow-sm transition">
+                        🐣 쉬움 (4~5세)
+                    </button>
+                    <button id="btn-hard" onclick="selectDifficulty('hard')" class="py-3 px-4 rounded-2xl border-2 border-gray-300 bg-gray-50 text-gray-600 text-lg font-bold shadow-sm transition">
+                        🦁 보통 (6~8세)
+                    </button>
+                </div>
+            </div>
+
+            <!-- 안전 안내 박스 -->
+            <div class="bg-amber-50 border-2 border-amber-200 rounded-2xl p-3 mb-5 flex items-center justify-center gap-3 text-left">
+                <span class="text-3xl">👐</span>
+                <p class="text-xs sm:text-sm text-amber-800">
+                    <strong>안전 약속!</strong> 폰이 날아가지 않게<br>두 손으로 꽉 잡고 좌우 또는 앞뒤로 흔들어 주세요!
+                </p>
+            </div>
+
+            <!-- 시작 버튼 -->
+            <button id="start-btn" onclick="initGame()" class="btn-3d w-full py-4 bg-gradient-to-r from-green-500 to-emerald-600 text-white text-2xl rounded-2xl font-bold tracking-wider">
+                경주 시작하기! 🏁
+            </button>
+            <p id="sensor-status" class="text-xs text-gray-500 mt-3">※ 스마트폰 동작 센서 전용 게임입니다 (HTTPS 환경 권장)</p>
+        </div>
+    </div>
+
+    <!-- 2. 상단 HUD & 신호등 영역 -->
+    <div class="relative w-full pt-3 px-4 flex justify-between items-start z-30 h-32 pointer-events-none">
+        <!-- 현재 상태 알림 배지 -->
+        <div id="status-badge" class="bg-white/90 backdrop-blur px-4 py-2 rounded-2xl shadow-md border-2 border-green-400 flex items-center gap-2">
+            <span id="status-icon" class="text-2xl">🏃</span>
+            <span id="status-text" class="text-lg sm:text-xl text-green-700">힘차게 흔드세요!</span>
+        </div>
+
+        <!-- 현재 순위 & 진행률 표시 -->
+        <div class="flex gap-2">
+            <div class="bg-white/90 backdrop-blur px-3 py-2 rounded-2xl shadow-md border-2 border-blue-400 text-center">
+                <div class="text-xs text-gray-500">현재 순위</div>
+                <div id="live-rank-text" class="text-xl text-blue-600 font-bold">1위</div>
+            </div>
+            <div class="bg-white/90 backdrop-blur px-3 py-2 rounded-2xl shadow-md border-2 border-amber-400 text-right">
+                <div class="text-xs text-gray-500">결승선</div>
+                <div id="progress-text" class="text-xl text-amber-600 font-bold">0%</div>
+            </div>
+        </div>
+
+        <!-- 신호등 UI (중앙 상단에서 내려왔다 올라감) -->
+        <div id="traffic-light" class="traffic-light-box traffic-hidden absolute left-1/2 top-16 sm:top-4 bg-gray-800 p-3 rounded-3xl border-4 border-gray-600 shadow-2xl flex flex-col items-center z-40">
+            <div class="flex gap-3 bg-gray-900 p-2 rounded-2xl">
+                <!-- 빨간불 -->
+                <div id="light-red" class="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-red-950 border-2 border-gray-700 flex items-center justify-center text-white text-2xl font-bold transition-all duration-150"></div>
+                <!-- 노란불 -->
+                <div id="light-yellow" class="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-yellow-950 border-2 border-gray-700 flex items-center justify-center text-white text-2xl font-bold transition-all duration-150"></div>
+                <!-- 파란(초록)불 -->
+                <div id="light-green" class="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-emerald-950 border-2 border-gray-700 flex items-center justify-center text-white text-2xl font-bold transition-all duration-150"></div>
+            </div>
+            <div id="light-message" class="text-white text-lg sm:text-xl mt-1 tracking-wide">준비...</div>
+        </div>
+    </div>
+
+    <!-- 3. 중앙 깜짝 말풍선 / 경고 알림 영역 -->
+    <div class="relative flex-1 flex flex-col items-center justify-center pointer-events-none z-20">
+        <div id="center-alert" class="hidden bg-red-600/90 text-white text-2xl sm:text-3xl px-6 py-3 rounded-3xl shadow-2xl border-4 border-white animate-bounce">
+            으악! 빨간불에 움직여서 뒤로 밀려나요! 😱
+        </div>
+    </div>
+
+    <!-- 4. 하단 컨트롤러 (센서 게이지 & 대체 터치 버튼) -->
+    <div class="w-full p-4 pb-6 flex flex-col items-center z-30">
+    <!-- 4. 하단 컨트롤러 (동작 센서 전용 파워 게이지 & 센서 상태 안내) -->
+    <div class="w-full p-4 pb-8 flex flex-col items-center z-30 pointer-events-none">
+        <div class="w-full max-w-md bg-white/90 backdrop-blur rounded-3xl p-4 shadow-xl border-2 border-amber-400">
+            <div class="flex justify-between items-center mb-2">
+                <span class="text-base sm:text-lg text-amber-900 font-bold">📱 폰을 좌우 또는 앞뒤로 흔들어 달리세요!</span>
+                <span id="sensor-live-badge" class="text-xs px-2.5 py-1 rounded-full bg-gray-200 text-gray-600 font-bold">센서 대기중</span>
+            </div>
+            <!-- 흔들기 파워 게이지 -->
+            <div class="w-full bg-gray-200 rounded-full h-5 p-1 shadow-inner border border-gray-300">
+                <div id="shake-meter" class="bg-gradient-to-r from-green-400 via-emerald-500 to-yellow-400 h-full rounded-full transition-all duration-75" style="width: 0%;"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 5. 결과 화면 모달 -->
+    <div id="result-screen" class="hidden absolute inset-0 z-50 flex flex-col items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+        <div class="bg-white rounded-3xl p-6 max-w-sm w-full text-center shadow-2xl border-4 border-yellow-400 transform scale-100 transition-transform">
+            <div id="result-trophy" class="text-6xl mb-2 animate-bounce">🏆</div>
+            <h2 id="result-rank" class="text-3xl sm:text-4xl text-amber-600 mb-2">1등 도착!</h2>
+            <p id="result-desc" class="text-gray-600 text-lg mb-6">우와! 정말 빠르고 규칙도 잘 지켰어요!</p>
+            
+            <!-- 순위표 -->
+            <div id="leaderboard" class="bg-amber-50 rounded-2xl p-3 mb-6 text-left space-y-2 border border-amber-200">
+                <!-- JS로 동적 생성 -->
+            </div>
+
+            <button onclick="resetGame()" class="btn-3d w-full py-4 bg-gradient-to-r from-blue-500 to-indigo-600 text-white text-2xl rounded-2xl font-bold">
+                한 번 더 하기! 🔄
+            </button>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * 🔊 웹 오디오 API 사운드 매니저
+         */
+        const SoundFX = {
+            ctx: null,
+            init() {
+                if (!this.ctx) {
+                    this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+                }
+                if (this.ctx.state === 'suspended') {
+                    this.ctx.resume();
+                }
+            },
+            playGallop() {
+                if (!this.ctx) return;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(140 + Math.random() * 40, this.ctx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(60, this.ctx.currentTime + 0.06);
+                gain.gain.setValueAtTime(0.15, this.ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + 0.06);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start();
+                osc.stop(this.ctx.currentTime + 0.06);
+            },
+            playWarning() {
+                if (!this.ctx) return;
+                const now = this.ctx.currentTime;
+                [523.25, 659.25].forEach((freq, i) => {
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(freq, now + i * 0.12);
+                    gain.gain.setValueAtTime(0.2, now + i * 0.12);
+                    gain.gain.exponentialRampToValueAtTime(0.01, now + i * 0.12 + 0.15);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start(now + i * 0.12);
+                    osc.stop(now + i * 0.12 + 0.15);
+                });
+            },
+            playTick(isRedStart = false) {
+                if (!this.ctx) return;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(isRedStart ? 300 : 600, this.ctx.currentTime);
+                gain.gain.setValueAtTime(0.25, this.ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + 0.1);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start();
+                osc.stop(this.ctx.currentTime + 0.1);
+            },
+            playGo() {
+                if (!this.ctx) return;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'square';
+                osc.frequency.setValueAtTime(880, this.ctx.currentTime);
+                osc.frequency.setValueAtTime(1174.66, this.ctx.currentTime + 0.1);
+                gain.gain.setValueAtTime(0.15, this.ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + 0.35);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start();
+                osc.stop(this.ctx.currentTime + 0.35);
+            },
+            playSlip() {
+                if (!this.ctx) return;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(450, this.ctx.currentTime);
+                osc.frequency.linearRampToValueAtTime(150, this.ctx.currentTime + 0.25);
+                gain.gain.setValueAtTime(0.2, this.ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + 0.25);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start();
+                osc.stop(this.ctx.currentTime + 0.25);
+            },
+            playWin() {
+                if (!this.ctx) return;
+                const notes = [523.25, 659.25, 783.99, 1046.50];
+                notes.forEach((freq, idx) => {
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(freq, this.ctx.currentTime + idx * 0.12);
+                    gain.gain.setValueAtTime(0.25, this.ctx.currentTime + idx * 0.12);
+                    gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + idx * 0.12 + 0.4);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start(this.ctx.currentTime + idx * 0.12);
+                    osc.stop(this.ctx.currentTime + idx * 0.12 + 0.4);
+                });
+            }
+        };
+
+        /**
+         * 🎨 Three.js 3D 월드 & 구불구불 트랙 엔진
+         */
+        let scene, camera, renderer;
+        let trackCurve;
+        const TRACK_LENGTH = 800; // 3D 월드 총 트랙 길이
+        const LANE_OFFSETS = [-4.2, -1.4, 1.4, 4.2]; // 4개 레인의 좌우 X 오프셋 (플레이어는 1번 인덱스 -1.4)
+        let horseMeshes = {};
+
+        function init3DScene() {
+            const container = document.getElementById('game-canvas-container');
+            
+            // 1. 씬 & 하늘 안개 설정
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x7dd3fc);
+            scene.fog = new THREE.Fog(0x7dd3fc, 40, 160);
+
+            // 2. 카메라 (카트라이더 스타일 백뷰)
+            camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 250);
+
+            // 3. 렌더러
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.shadowMap.enabled = true;
+            container.appendChild(renderer.domElement);
+
+            // 4. 조명 설정
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.75);
+            scene.add(ambientLight);
+
+            const dirLight = new THREE.DirectionalLight(0xfffbeb, 0.85);
+            dirLight.position.set(30, 60, 30);
+            dirLight.castShadow = true;
+            scene.add(dirLight);
+
+            // 5. 구불구불한 3D 트랙 경로(CatmullRomCurve3) 생성
+            buildCurvyTrack();
+
+            // 6. 4마리 3D 말 캐릭터 생성 (각자 자기 레인에 배치)
+            horseMeshes.ai1 = createHorseMesh({ bodyColor: 0xffffff, stripeColor: 0x222222, maneColor: 0x111111, isZebra: true });
+            horseMeshes.player = createHorseMesh({ bodyColor: 0xc26d2d, maneColor: 0x4a2508, hasCrown: true });
+            horseMeshes.ai2 = createHorseMesh({ bodyColor: 0xfdf2f8, maneColor: 0xf472b6, hasHorn: true });
+            horseMeshes.ai3 = createHorseMesh({ bodyColor: 0x92400e, maneColor: 0xfde047 });
+
+            Object.values(horseMeshes).forEach(mesh => scene.add(mesh));
+
+            // 초기 위치 세팅
+            update3DPositions(0);
+
+            // 창 크기 조절 대응
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+        }
+
+        /**
+         * 구불구불한 S자 커브 및 언덕 트랙 생성
+         */
+        function buildCurvyTrack() {
+            const points = [];
+            const numPoints = 40;
+            for (let i = 0; i <= numPoints; i++) {
+                const t = i / numPoints;
+                const z = -t * TRACK_LENGTH; // 앞으로(-Z 방향) 전진
+                // 구불구불 좌우(X) S자 커브
+                const x = Math.sin(t * Math.PI * 5) * 26 + Math.cos(t * Math.PI * 2.5) * 12;
+                // 완만한 위아래(Y) 언덕 굴곡
+                const y = Math.sin(t * Math.PI * 6) * 2.5;
+                points.push(new THREE.Vector3(x, y, z));
+            }
+            trackCurve = new THREE.CatmullRomCurve3(points);
+
+            // 넓은 초원 바닥 (트랙 아래)
+            const groundGeo = new THREE.PlaneGeometry(1200, 1600);
+            const groundMat = new THREE.MeshLambertMaterial({ color: 0x4ade80 });
+            const ground = new THREE.Mesh(groundGeo, groundMat);
+            ground.rotation.x = -Math.PI / 2;
+            ground.position.set(0, -4.5, -TRACK_LENGTH / 2);
+            scene.add(ground);
+
+            // 트랙 세그먼트(도로 조각, 레인 선, 울타리, 나무) 배치
+            const segments = 320;
+            const roadWidth = 11.6;
+            const roadGeo = new THREE.BoxGeometry(roadWidth, 0.4, (TRACK_LENGTH / segments) * 1.35);
+            const matEven = new THREE.MeshLambertMaterial({ color: 0xd99b52 });
+            const matOdd = new THREE.MeshLambertMaterial({ color: 0xc8883e });
+
+            // 레인 구분 흰색 점선 지오메트리
+            const lineGeo = new THREE.BoxGeometry(0.18, 0.44, 1.4);
+            const lineMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
+            // 트랙 양옆 연석(빨강/하양) 지오메트리
+            const curbGeo = new THREE.BoxGeometry(0.6, 0.65, (TRACK_LENGTH / segments) * 1.35);
+            const curbRed = new THREE.MeshLambertMaterial({ color: 0xef4444 });
+            const curbWhite = new THREE.MeshLambertMaterial({ color: 0xffffff });
+
+            // 나무 장식용 지오메트리
+            const trunkGeo = new THREE.CylinderGeometry(0.3, 0.4, 1.8, 6);
+            const trunkMat = new THREE.MeshLambertMaterial({ color: 0x78350f });
+            const leavesGeo = new THREE.ConeGeometry(1.6, 3.8, 7);
+            const leavesMat = new THREE.MeshLambertMaterial({ color: 0x16a34a });
+
+            for (let i = 0; i < segments; i++) {
+                const t = i / segments;
+                const pos = trackCurve.getPointAt(t);
+                const tangent = trackCurve.getTangentAt(t).normalize();
+                const angle = Math.atan2(tangent.x, tangent.z);
+
+                // 도로 조각
+                const roadMesh = new THREE.Mesh(roadGeo, i % 2 === 0 ? matEven : matOdd);
+                roadMesh.position.copy(pos);
+                roadMesh.rotation.y = angle;
+                scene.add(roadMesh);
+
+                // 양옆 연석
+                const rightVec = new THREE.Vector3(Math.cos(angle), 0, -Math.sin(angle));
+                [-roadWidth / 2 - 0.2, roadWidth / 2 + 0.2].forEach(offset => {
+                    const curb = new THREE.Mesh(curbGeo, i % 2 === 0 ? curbRed : curbWhite);
+                    curb.position.copy(pos).addScaledVector(rightVec, offset);
+                    curb.position.y += 0.1;
+                    curb.rotation.y = angle;
+                    scene.add(curb);
+                });
+
+                // 4개 레인을 나누는 3개의 점선 (-2.8, 0, +2.8)
+                if (i % 2 === 0) {
+                    [-2.8, 0, 2.8].forEach(laneLineOffset => {
+                        const line = new THREE.Mesh(lineGeo, lineMat);
+                        line.position.copy(pos).addScaledVector(rightVec, laneLineOffset);
+                        line.rotation.y = angle;
+                        scene.add(line);
+                    });
+                }
+
+                // 트랙 바깥 풍경 (나무 & 깃발)
+                if (i % 5 === 0) {
+                    const side = (i % 10 === 0) ? -1 : 1;
+                    const treePos = pos.clone().addScaledVector(rightVec, side * (roadWidth / 2 + 3.5 + Math.random() * 4));
+                    
+                    const treeGroup = new THREE.Group();
+                    const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+                    trunk.position.y = 0.9;
+                    const leaves = new THREE.Mesh(leavesGeo, leavesMat);
+                    leaves.position.y = 3.2;
+                    treeGroup.add(trunk, leaves);
+                    treeGroup.position.copy(treePos);
+                    scene.add(treeGroup);
+                }
+            }
+
+            // 🏁 결승선 아치 게이트 생성 (t = 0.95 위치)
+            const finishT = 0.95;
+            const finishPos = trackCurve.getPointAt(finishT);
+            const finishTan = trackCurve.getTangentAt(finishT).normalize();
+            const finishAngle = Math.atan2(finishTan.x, finishTan.z);
+
+            const gateGroup = new THREE.Group();
+            const pillarGeo = new THREE.CylinderGeometry(0.4, 0.4, 7, 12);
+            const pillarMat = new THREE.MeshLambertMaterial({ color: 0xfacc15 });
+            
+            const leftPillar = new THREE.Mesh(pillarGeo, pillarMat);
+            leftPillar.position.set(-roadWidth / 2 - 0.3, 3.5, 0);
+            const rightPillar = new THREE.Mesh(pillarGeo, pillarMat);
+            rightPillar.position.set(roadWidth / 2 + 0.3, 3.5, 0);
+
+            const bannerGeo = new THREE.BoxGeometry(roadWidth + 1.4, 1.6, 0.6);
+            const bannerMat = new THREE.MeshLambertMaterial({ color: 0xef4444 });
+            const banner = new THREE.Mesh(bannerGeo, bannerMat);
+            banner.position.set(0, 6.5, 0);
+
+            // 바닥 체크무늬 결승선
+            const checkGeo = new THREE.BoxGeometry(roadWidth, 0.46, 2.0);
+            const checkMat = new THREE.MeshBasicMaterial({ color: 0x111827 });
+            const checkLine = new THREE.Mesh(checkGeo, checkMat);
+            checkLine.position.set(0, 0.02, 0);
+
+            gateGroup.add(leftPillar, rightPillar, banner, checkLine);
+            gateGroup.position.copy(finishPos);
+            gateGroup.rotation.y = finishAngle;
+            scene.add(gateGroup);
+        }
+
+        /**
+         * 귀여운 3D 입체 말(캐릭터) 모델 조립 함수
+         */
+        function createHorseMesh({ bodyColor, stripeColor, maneColor, hasCrown = false, hasHorn = false, isZebra = false }) {
+            const horse = new THREE.Group();
+            const bodyMat = new THREE.MeshLambertMaterial({ color: bodyColor });
+            const maneMat = new THREE.MeshLambertMaterial({ color: maneColor });
+
+            // 몸통
+            const body = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.0, 1.9), bodyMat);
+            body.position.set(0, 1.2, 0);
+            horse.add(body);
+
+            // 얼룩말 줄무늬 추가
+            if (isZebra) {
+                const stripeMat = new THREE.MeshLambertMaterial({ color: stripeColor });
+                [-0.4, 0.2].forEach(zPos => {
+                    const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.14, 1.02, 0.25), stripeMat);
+                    stripe.position.set(0, 1.2, zPos);
+                    horse.add(stripe);
+                });
+            }
+
+            // 목 & 머리 그룹 (앞쪽 -Z 방향)
+            const headGroup = new THREE.Group();
+            const neck = new THREE.Mesh(new THREE.BoxGeometry(0.65, 1.1, 0.7), bodyMat);
+            neck.position.set(0, 1.85, -0.75);
+            neck.rotation.x = 0.35;
+            headGroup.add(neck);
+
+            const head = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.65, 1.1), bodyMat);
+            head.position.set(0, 2.35, -1.05);
+            headGroup.add(head);
+
+            // 갈기
+            const mane = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.1, 0.35), maneMat);
+            mane.position.set(0, 2.0, -0.45);
+            mane.rotation.x = 0.35;
+            headGroup.add(mane);
+
+            // 귀 2개
+            const earGeo = new THREE.ConeGeometry(0.14, 0.35, 4);
+            const earL = new THREE.Mesh(earGeo, bodyMat);
+            earL.position.set(-0.22, 2.8, -0.8);
+            const earR = new THREE.Mesh(earGeo, bodyMat);
+            earR.position.set(0.22, 2.8, -0.8);
+            headGroup.add(earL, earR);
+
+            // 플레이어 왕관
+            if (hasCrown) {
+                const crown = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.28, 0.2, 0.3, 6),
+                    new THREE.MeshBasicMaterial({ color: 0xfacc15 })
+                );
+                crown.position.set(0, 2.85, -1.0);
+                headGroup.add(crown);
+            }
+
+            // 유니콘 뿔
+            if (hasHorn) {
+                const horn = new THREE.Mesh(
+                    new THREE.ConeGeometry(0.12, 0.6, 8),
+                    new THREE.MeshBasicMaterial({ color: 0xfde047 })
+                );
+                horn.position.set(0, 2.9, -1.25);
+                horn.rotation.x = -0.3;
+                headGroup.add(horn);
+            }
+
+            horse.add(headGroup);
+            horse.userData.headGroup = headGroup;
+
+            // 꼬리 (뒤쪽 +Z 방향 - 플레이어가 가장 많이 보는 부위!)
+            const tail = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.9, 0.35), maneMat);
+            tail.position.set(0, 1.25, 1.05);
+            tail.rotation.x = -0.3;
+            horse.add(tail);
+            horse.userData.tail = tail;
+
+            // 다리 4개
+            const legGeo = new THREE.BoxGeometry(0.28, 0.9, 0.28);
+            const legPositions = [
+                [-0.35, 0.45, -0.65], // 앞왼
+                [0.35, 0.45, -0.65],  // 앞오
+                [-0.35, 0.45, 0.65],  // 뒤왼
+                [0.35, 0.45, 0.65]    // 뒤오
+            ];
+            horse.userData.legs = legPositions.map(p => {
+                const leg = new THREE.Mesh(legGeo, bodyMat);
+                leg.position.set(p[0], p[1], p[2]);
+                horse.add(leg);
+                return leg;
+            });
+
+            // 붉은 경고 오라 (빨간불 위반 시 표시)
+            const slipRing = new THREE.Mesh(
+                new THREE.RingGeometry(1.1, 1.5, 16),
+                new THREE.MeshBasicMaterial({ color: 0xef4444, side: THREE.DoubleSide })
+            );
+            slipRing.rotation.x = -Math.PI / 2;
+            slipRing.position.y = 0.25;
+            slipRing.visible = false;
+            horse.add(slipRing);
+            horse.userData.slipRing = slipRing;
+
+            return horse;
+        }
+
+        /**
+         * 3D 트랙 곡선 위 각 말의 위치(자기 레인 유지)와 카메라 뷰 업데이트
+         */
+        function update3DPositions(time) {
+            if (!trackCurve || !scene) return;
+
+            const racerKeys = ['ai1', 'player', 'ai2', 'ai3'];
+            
+            racerKeys.forEach((key, idx) => {
+                const r = racers[key];
+                const mesh = horseMeshes[key];
+                if (!mesh) return;
+
+                // 진행률(pos: 2 ~ 88)을 곡선 파라미터 t(0.02 ~ 0.95)로 변환
+                const t = Math.min(0.98, Math.max(0.01, (r.pos / 92)));
+                const point = trackCurve.getPointAt(t);
+                const tangent = trackCurve.getTangentAt(t).normalize();
+                const angle = Math.atan2(tangent.x, tangent.z);
+
+                // 도로 진행 방향의 오른쪽 수직 벡터 계산 -> 자기 레인 오프셋만큼 정확히 옆으로 이동!
+                const rightVec = new THREE.Vector3(Math.cos(angle), 0, -Math.sin(angle));
+                const laneOffset = LANE_OFFSETS[idx];
+
+                mesh.position.copy(point).addScaledVector(rightVec, laneOffset);
+                mesh.position.y += 0.2; // 도로 위 안착
+
+                // 말의 정면(-Z)이 트랙 진행 방향(tangent)을 바라보도록 회전
+                mesh.rotation.y = angle + Math.PI;
+
+                // 달리기 / 미끄러짐 애니메이션
+                const isMoving = (key === 'player') 
+                    ? (currentShakeIntensity > 8 && currentState !== GAME_STATE.RED_STOP)
+                    : (currentState !== GAME_STATE.RED_STOP && r.finishedRank === 0);
+
+                if (r.isSlipping) {
+                    // 빨간불 위반: 좌우로 흔들리며 뒤로 미끄러짐
+                    mesh.rotation.z = Math.sin(time * 0.04) * 0.35;
+                    mesh.userData.slipRing.visible = true;
+                } else {
+                    mesh.rotation.z = 0;
+                    mesh.userData.slipRing.visible = false;
+
+                    if (isMoving) {
+                        const gallopCycle = time * 0.022 + idx;
+                        mesh.position.y += Math.abs(Math.sin(gallopCycle)) * 0.35;
+                        mesh.userData.legs[0].rotation.x = Math.sin(gallopCycle) * 0.7;
+                        mesh.userData.legs[1].rotation.x = -Math.sin(gallopCycle) * 0.7;
+                        mesh.userData.legs[2].rotation.x = -Math.sin(gallopCycle) * 0.7;
+                        mesh.userData.legs[3].rotation.x = Math.sin(gallopCycle) * 0.7;
+                        mesh.userData.tail.rotation.z = Math.sin(gallopCycle) * 0.3;
+                    } else {
+                        mesh.userData.legs.forEach(l => l.rotation.x = 0);
+                    }
+                }
+            });
+
+            // 🎥 카트라이더 백뷰 카메라: 내 말(player)의 뒤쪽 위에서 전방 구불구불한 길을 비춤
+            const playerT = Math.min(0.96, Math.max(0.01, (racers.player.pos / 92)));
+            const playerPos = trackCurve.getPointAt(playerT);
+            const playerTan = trackCurve.getTangentAt(playerT).normalize();
+            const playerAngle = Math.atan2(playerTan.x, playerTan.z);
+            const playerRight = new THREE.Vector3(Math.cos(playerAngle), 0, -Math.sin(playerAngle));
+
+            // 카메라 위치: 내 말 위치에서 뒤로 8.5m, 위로 4.8m
+            const isBoosted = Date.now() < boostActiveUntil;
+            const camDist = isBoosted ? 9.5 : 8.2; // 부스터 시 카메라가 살짝 뒤로 빠지며 속도감 연출
+            const targetCamPos = playerPos.clone()
+                .addScaledVector(playerRight, LANE_OFFSETS[1] * 0.7) // 트랙 중앙과 내 레인 사이 균형
+                .addScaledVector(playerTan, -camDist);
+            targetCamPos.y += 4.6;
+
+            camera.position.lerp(targetCamPos, 0.18);
+
+            // 카메라 시선: 내 말의 16m 앞쪽 트랙 커브를 바라봄 (구불구불한 길이 한눈에 들어옴)
+            const lookAheadT = Math.min(0.99, playerT + 0.035);
+            const lookTarget = trackCurve.getPointAt(lookAheadT);
+            lookTarget.y += 1.6;
+            camera.lookAt(lookTarget);
+
+            renderer.render(scene, camera);
+        }
+
+        /**
+         * 🎮 게임 상태 및 변수 설정
+         */
+        const GAME_STATE = {
+            IDLE: 'IDLE',
+            RUNNING: 'RUNNING',
+            YELLOW_WARN: 'YELLOW_WARN',
+            RED_STOP: 'RED_STOP',
+            GREEN_GO: 'GREEN_GO',
+            FINISHED: 'FINISHED'
+        };
+
+        let currentState = GAME_STATE.IDLE;
+        let difficulty = 'easy';
+        
+        const FINISH_LINE = 88;
+        let racers = {
+            player: { id: 'player', name: '나 (왕관 말)', emoji: '🐎', pos: 2, speed: 0, isSlipping: false, finishedRank: 0 },
+            ai1:    { id: 'ai1',    name: '성급한 얼룩말', emoji: '🦓', pos: 2, baseSpeed: 0.11, mistakeRate: 0.35, isSlipping: false, finishedRank: 0 },
+            ai2:    { id: 'ai2',    name: '멋쟁이 유니콘', emoji: '🦄', pos: 2, baseSpeed: 0.095, mistakeRate: 0.15, isSlipping: false, finishedRank: 0 },
+            ai3:    { id: 'ai3',    name: '신중한 조랑말', emoji: '🐴', pos: 2, baseSpeed: 0.08, mistakeRate: 0.02, isSlipping: false, finishedRank: 0 }
+        };
+
+        let rankCounter = 1;
+        let gameLoopId = null;
+        let trafficTimer = null;
+        let countdownInterval = null;
+        let greenGoTimestamp = 0;
+        let boostActiveUntil = 0;
+
+        // 동작 센서 관련 변수 (가속도계 + 자이로 기울기 이중 감지)
+        let lastAccel = null;
+        let lastGravityAccel = null;
+        let lastBeta = null;
+        let sensorConnected = false;
+        let motionListenerAdded = false;
+        let orientationListenerAdded = false;
+        let currentShakeIntensity = 0;
+        let lastGallopSoundTime = 0;
+        let lastMotionInputTime = 0;
+
+        // 페이지 로드 시 3D 배경 즉시 초기화
+        window.addEventListener('DOMContentLoaded', () => {
+            init3DScene();
+        });
+
+        function selectDifficulty(level) {
+            difficulty = level;
+            const btnEasy = document.getElementById('btn-easy');
+            const btnHard = document.getElementById('btn-hard');
+
+            if (level === 'easy') {
+                btnEasy.className = "py-3 px-4 rounded-2xl border-2 border-green-500 bg-green-100 text-green-800 text-lg font-bold shadow-sm transition";
+                btnHard.className = "py-3 px-4 rounded-2xl border-2 border-gray-300 bg-gray-50 text-gray-600 text-lg font-bold shadow-sm transition";
+            } else {
+                btnHard.className = "py-3 px-4 rounded-2xl border-2 border-amber-500 bg-amber-100 text-amber-800 text-lg font-bold shadow-sm transition";
+                btnEasy.className = "py-3 px-4 rounded-2xl border-2 border-gray-300 bg-gray-50 text-gray-600 text-lg font-bold shadow-sm transition";
+            }
+        }
+
+        async function initGame() {
+            SoundFX.init();
+
+            let permissionGranted = true;
+            const statusText = document.getElementById('sensor-status');
+            const badge = document.getElementById('sensor-live-badge');
+
+            // iPhone/iPad는 시작 버튼을 누른 상태에서 센서 권한을 요청해야 합니다.
+            if (typeof DeviceMotionEvent !== 'undefined' &&
+                typeof DeviceMotionEvent.requestPermission === 'function') {
+                try {
+                    permissionGranted = (await DeviceMotionEvent.requestPermission()) === 'granted';
+                } catch (e) {
+                    console.warn('동작 센서 권한 오류:', e);
+                    permissionGranted = false;
+                }
+            }
+
+            if (permissionGranted && typeof DeviceMotionEvent !== 'undefined' && !motionListenerAdded) {
+                window.addEventListener('devicemotion', handleDeviceMotion, { passive: true });
+                motionListenerAdded = true;
+            }
+
+            let orientationGranted = true;
+            if (typeof DeviceOrientationEvent !== 'undefined' &&
+                typeof DeviceOrientationEvent.requestPermission === 'function') {
+                try {
+                    orientationGranted = (await DeviceOrientationEvent.requestPermission()) === 'granted';
+                } catch (e) {
+                    console.warn('방향 센서 권한 오류:', e);
+                    orientationGranted = false;
+                }
+            }
+
+            if (orientationGranted && typeof DeviceOrientationEvent !== 'undefined' && !orientationListenerAdded) {
+                window.addEventListener('deviceorientation', handleDeviceOrientation, { passive: true });
+                orientationListenerAdded = true;
+            }
+
+            if (!permissionGranted && !orientationGranted) {
+                badge.innerText = "센서 권한 거부됨";
+                badge.className = "text-xs px-2.5 py-1 rounded-full bg-red-100 text-red-700 font-bold";
+                statusText.innerText = "브라우저 설정에서 동작 센서 권한을 허용해 주세요.";
+            } else if (!window.isSecureContext) {
+                statusText.innerText = "센서는 HTTPS 주소에서 실행해야 작동할 수 있어요.";
+            } else {
+                statusText.innerText = "폰을 좌우 또는 앞뒤로 흔들어 보세요!";
+            }
+
+            document.getElementById('start-screen').classList.add('hidden');
+            startRace();
+        }
+
+        function startRace() {
+            rankCounter = 1;
+            currentShakeIntensity = 0;
+            boostActiveUntil = 0;
+            lastAccel = null;
+            lastGravityAccel = null;
+            lastBeta = null;
+            lastMotionInputTime = 0;
+
+            racers.player.pos = 2; racers.player.finishedRank = 0; racers.player.isSlipping = false;
+            racers.ai1.pos = 2;    racers.ai1.finishedRank = 0;    racers.ai1.isSlipping = false;
+            racers.ai2.pos = 2;    racers.ai2.finishedRank = 0;    racers.ai2.isSlipping = false;
+            racers.ai3.pos = 2;    racers.ai3.finishedRank = 0;    racers.ai3.isSlipping = false;
+
+            const speedMult = difficulty === 'easy' ? 0.85 : 1.05;
+            racers.ai1.baseSpeed = 0.11 * speedMult;
+            racers.ai2.baseSpeed = 0.095 * speedMult;
+            racers.ai3.baseSpeed = 0.08 * speedMult;
+
+            setGameState(GAME_STATE.RUNNING);
+            SoundFX.playGo();
+
+            scheduleNextTrafficLight();
+
+            if (gameLoopId) cancelAnimationFrame(gameLoopId);
+            gameLoopId = requestAnimationFrame(updateGameLoop);
+        }
+
+        /**
+         * 센서 수신 확인 배지 활성화
+         */
+        function markSensorActive() {
+            if (!sensorConnected) {
+                sensorConnected = true;
+                const badge = document.getElementById('sensor-live-badge');
+                if (badge) {
+                    badge.innerText = "🟢 센서 작동중";
+                    badge.className = "text-xs px-2.5 py-1 rounded-full bg-green-100 text-green-700 font-bold";
+                }
+            }
+        }
+
+        /**
+         * 가속도계 센서(DeviceMotion) 처리: 앞뒤 움직임 및 흔들림 감지
+         */
+        function handleDeviceMotion(event) {
+            if (currentState === GAME_STATE.IDLE || currentState === GAME_STATE.FINISHED) return;
+
+            // 일부 Android 기기는 acceleration을 제공하지 않으므로 중력 포함 값을 대체 사용합니다.
+            const acc = event.acceleration;
+            const accG = event.accelerationIncludingGravity;
+            const useLinear = acc && (acc.x != null || acc.y != null || acc.z != null);
+            const source = useLinear ? acc : accG;
+            if (!source || (source.x == null && source.y == null && source.z == null)) return;
+
+            const current = {
+                x: Number(source.x) || 0,
+                y: Number(source.y) || 0,
+                z: Number(source.z) || 0
+            };
+            const previous = useLinear ? lastAccel : lastGravityAccel;
+            markSensorActive();
+
+            if (previous) {
+                const delta = Math.abs(current.x - previous.x) +
+                              Math.abs(current.y - previous.y) +
+                              Math.abs(current.z - previous.z);
+                const now = Date.now();
+                const threshold = currentState === GAME_STATE.RED_STOP ? 5.0 : 0.55;
+
+                if (delta > threshold && now - lastMotionInputTime > 65) {
+                    lastMotionInputTime = now;
+                    const power = Math.min((delta - threshold) * 0.42, 4.5);
+                    applyMovementInput(Math.max(0.35, power));
+                }
+            }
+
+            if (useLinear) lastAccel = current;
+            else lastGravityAccel = current;
+        }
+
+        function handleDeviceOrientation(event) {
+            if (currentState === GAME_STATE.IDLE || currentState === GAME_STATE.FINISHED) return;
+            if (event.beta == null && event.gamma == null) return;
+
+            markSensorActive();
+            const beta = Number(event.beta) || 0;
+
+            if (lastBeta !== null) {
+                let diff = Math.abs(beta - lastBeta);
+                if (diff > 180) diff = 360 - diff;
+
+                const threshold = currentState === GAME_STATE.RED_STOP ? 9 : 0.8;
+                if (diff > threshold) {
+                    const power = Math.min((diff - threshold) * 0.22, 3.5);
+                    applyMovementInput(Math.max(0.3, power));
+                }
+            }
+            lastBeta = beta;
+        }
+
+        function applyMovementInput(power) {
+            if (racers.player.finishedRank > 0) return;
+
+            currentShakeIntensity = Math.min(100, currentShakeIntensity + power * 12);
+
+            if (currentState === GAME_STATE.RED_STOP) {
+                const penalty = power * 0.55;
+                racers.player.pos = Math.max(2, racers.player.pos - penalty);
+                racers.player.isSlipping = true;
+
+                if (navigator.vibrate) navigator.vibrate(100);
+                SoundFX.playSlip();
+
+                const alertEl = document.getElementById('center-alert');
+                alertEl.classList.remove('hidden');
+                clearTimeout(racers.player.slipTimeout);
+                racers.player.slipTimeout = setTimeout(() => {
+                    racers.player.isSlipping = false;
+                    alertEl.classList.add('hidden');
+                }, 700);
+
+            } else {
+                if (currentState === GAME_STATE.GREEN_GO && (Date.now() - greenGoTimestamp < 600)) {
+                    if (boostActiveUntil < Date.now()) {
+                        boostActiveUntil = Date.now() + 1800;
+                        showFloatingBanner("⚡ 슈퍼 부스터 출발! ⚡");
+                    }
+                }
+
+                const isBoosted = Date.now() < boostActiveUntil;
+                const moveAmount = power * (isBoosted ? 0.55 : 0.35);
+                racers.player.pos = Math.min(FINISH_LINE, racers.player.pos + moveAmount);
+
+                if (Date.now() - lastGallopSoundTime > 120) {
+                    SoundFX.playGallop();
+                    lastGallopSoundTime = Date.now();
+                }
+            }
+        }
+
+        function scheduleNextTrafficLight() {
+            clearTimeout(trafficTimer);
+            if (currentState === GAME_STATE.FINISHED) return;
+
+            if (racers.player.pos >= FINISH_LINE - 14) {
+                showFloatingBanner("🔥 마지막 스퍼트! 더 빨리 흔들어! 🔥");
+                return;
+            }
+
+            const waitTime = 3500 + Math.random() * 2000;
+
+            trafficTimer = setTimeout(() => {
+                if (currentState === GAME_STATE.FINISHED) return;
+                if (racers.player.pos >= FINISH_LINE - 12) return;
+
+                triggerYellowWarning();
+            }, waitTime);
+        }
+
+        function triggerYellowWarning() {
+            setGameState(GAME_STATE.YELLOW_WARN);
+            SoundFX.playWarning();
+
+            const tl = document.getElementById('traffic-light');
+            tl.classList.remove('traffic-hidden');
+            tl.classList.add('traffic-visible');
+
+            updateLights('yellow', '곧 멈춰요! 준비!');
+
+            const yellowDuration = difficulty === 'easy' ? 1800 : 1200;
+
+            trafficTimer = setTimeout(() => {
+                if (currentState === GAME_STATE.FINISHED) return;
+                triggerRedStop();
+            }, yellowDuration);
+        }
+
+        function triggerRedStop() {
+            setGameState(GAME_STATE.RED_STOP);
+            SoundFX.playTick(true);
+
+            let count = difficulty === 'easy' ? 3 : (Math.random() > 0.5 ? 4 : 3);
+            updateLights('red', `얼음! (${count})`, count);
+
+            triggerAIMistakes();
+
+            clearInterval(countdownInterval);
+            countdownInterval = setInterval(() => {
+                if (currentState === GAME_STATE.FINISHED) {
+                    clearInterval(countdownInterval);
+                    return;
+                }
+
+                count--;
+                if (count > 0) {
+                    SoundFX.playTick(false);
+                    updateLights('red', `움직이면 뒤로! (${count})`, count);
+                } else {
+                    clearInterval(countdownInterval);
+                    triggerGreenGo();
+                }
+            }, 900);
+        }
+
+        function triggerGreenGo() {
+            setGameState(GAME_STATE.GREEN_GO);
+            greenGoTimestamp = Date.now();
+            SoundFX.playGo();
+
+            updateLights('green', '출발!! 흔들어!!', 'GO!');
+
+            trafficTimer = setTimeout(() => {
+                if (currentState === GAME_STATE.FINISHED) return;
+
+                const tl = document.getElementById('traffic-light');
+                tl.classList.remove('traffic-visible');
+                tl.classList.add('traffic-hidden');
+
+                setGameState(GAME_STATE.RUNNING);
+                scheduleNextTrafficLight();
+            }, 900);
+        }
+
+        function updateLights(activeColor, msg, countText = '') {
+            const redEl = document.getElementById('light-red');
+            const yellowEl = document.getElementById('light-yellow');
+            const greenEl = document.getElementById('light-green');
+            const msgEl = document.getElementById('light-message');
+
+            redEl.className = "w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-red-950 border-2 border-gray-700 flex items-center justify-center text-white text-2xl font-bold transition-all";
+            yellowEl.className = "w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-yellow-950 border-2 border-gray-700 flex items-center justify-center text-white text-2xl font-bold transition-all";
+            greenEl.className = "w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-emerald-950 border-2 border-gray-700 flex items-center justify-center text-white text-2xl font-bold transition-all";
+            
+            redEl.innerText = '';
+            yellowEl.innerText = '';
+            greenEl.innerText = '';
+
+            if (activeColor === 'red') {
+                redEl.className = "w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-red-500 border-2 border-white shadow-[0_0_20px_#ef4444] flex items-center justify-center text-white text-2xl font-bold scale-105";
+                redEl.innerText = countText;
+            } else if (activeColor === 'yellow') {
+                yellowEl.className = "w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-yellow-400 border-2 border-white shadow-[0_0_20px_#facc15] flex items-center justify-center text-amber-950 text-2xl font-bold scale-105";
+                yellowEl.innerText = '!';
+            } else if (activeColor === 'green') {
+                greenEl.className = "w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-emerald-400 border-2 border-white shadow-[0_0_25px_#34d399] flex items-center justify-center text-emerald-950 text-xl font-bold scale-110";
+                greenEl.innerText = countText;
+            }
+
+            msgEl.innerText = msg;
+        }
+
+        function setGameState(newState) {
+            currentState = newState;
+            const badge = document.getElementById('status-badge');
+            const icon = document.getElementById('status-icon');
+            const text = document.getElementById('status-text');
+
+            if (newState === GAME_STATE.RED_STOP) {
+                badge.className = "bg-red-100 px-4 py-2 rounded-2xl shadow-md border-2 border-red-500 flex items-center gap-2 animate-pulse";
+                icon.innerText = "🛑";
+                text.innerText = "멈춰! 움직이지 마!";
+                text.className = "text-lg sm:text-xl text-red-700 font-bold";
+                if (scene) {
+                    scene.background = new THREE.Color(0xfca5a5);
+                    scene.fog.color = new THREE.Color(0xfca5a5);
+                }
+            } else if (newState === GAME_STATE.YELLOW_WARN) {
+                badge.className = "bg-yellow-100 px-4 py-2 rounded-2xl shadow-md border-2 border-yellow-500 flex items-center gap-2";
+                icon.innerText = "⚠️";
+                text.innerText = "곧 빨간불! 조심!";
+                text.className = "text-lg sm:text-xl text-amber-700 font-bold";
+            } else {
+                badge.className = "bg-white/90 backdrop-blur px-4 py-2 rounded-2xl shadow-md border-2 border-green-400 flex items-center gap-2";
+                icon.innerText = "🐎";
+                text.innerText = "힘차게 흔드세요!";
+                text.className = "text-lg sm:text-xl text-green-700 font-bold";
+                if (scene) {
+                    scene.background = new THREE.Color(0x7dd3fc);
+                    scene.fog.color = new THREE.Color(0x7dd3fc);
+                }
+            }
+        }
+
+        function triggerAIMistakes() {
+            ['ai1', 'ai2', 'ai3'].forEach(id => {
+                const ai = racers[id];
+                if (ai.finishedRank > 0) return;
+
+                if (Math.random() < ai.mistakeRate) {
+                    setTimeout(() => {
+                        if (currentState !== GAME_STATE.RED_STOP) return;
+                        ai.isSlipping = true;
+                        ai.pos = Math.max(2, ai.pos - (3 + Math.random() * 4));
+
+                        setTimeout(() => {
+                            ai.isSlipping = false;
+                        }, 1000);
+                    }, 300 + Math.random() * 600);
+                }
+            });
+        }
+
+        function updateGameLoop(timestamp) {
+            if (currentState === GAME_STATE.FINISHED) return;
+
+            currentShakeIntensity = Math.max(0, currentShakeIntensity - 2.5);
+            document.getElementById('shake-meter').style.width = `${currentShakeIntensity}%`;
+
+            const isBoosted = Date.now() < boostActiveUntil;
+            const speedOverlay = document.getElementById('speed-overlay');
+            if ((currentShakeIntensity > 40 || isBoosted) && currentState !== GAME_STATE.RED_STOP) {
+                speedOverlay.style.opacity = isBoosted ? '0.9' : '0.4';
+            } else {
+                speedOverlay.style.opacity = '0';
+            }
+
+            // AI 말들 이동 업데이트
+            ['ai1', 'ai2', 'ai3'].forEach(id => {
+                const ai = racers[id];
+                if (ai.finishedRank === 0) {
+                    if (currentState !== GAME_STATE.RED_STOP) {
+                        const variation = 0.8 + Math.random() * 0.4;
+                        ai.pos = Math.min(FINISH_LINE, ai.pos + ai.baseSpeed * variation);
+                    }
+                    if (ai.pos >= FINISH_LINE) {
+                        ai.finishedRank = rankCounter++;
+                    }
+                }
+            });
+
+            // 실시간 순위 및 진행률 계산
+            const allList = Object.values(racers).sort((a, b) => b.pos - a.pos);
+            const currentMyRank = allList.findIndex(r => r.id === 'player') + 1;
+            document.getElementById('live-rank-text').innerText = `${currentMyRank}위`;
+
+            const pct = Math.min(100, Math.round(((racers.player.pos - 2) / (FINISH_LINE - 2)) * 100));
+            document.getElementById('progress-text').innerText = `${pct}%`;
+
+            // 3D 트랙 및 말 위치 렌더링 갱신
+            update3DPositions(timestamp || performance.now());
+
+            // 플레이어 결승선 통과 체크
+            if (racers.player.pos >= FINISH_LINE && racers.player.finishedRank === 0) {
+                racers.player.finishedRank = rankCounter++;
+                finishRace();
+                return;
+            }
+
+            gameLoopId = requestAnimationFrame(updateGameLoop);
+        }
+
+        function finishRace() {
+            setGameState(GAME_STATE.FINISHED);
+            clearTimeout(trafficTimer);
+            clearInterval(countdownInterval);
+            SoundFX.playWin();
+
+            const remaining = Object.values(racers)
+                .filter(r => r.finishedRank === 0)
+                .sort((a, b) => b.pos - a.pos);
+            
+            remaining.forEach(r => {
+                r.finishedRank = rankCounter++;
+            });
+
+            const sortedRacers = Object.values(racers).sort((a, b) => a.finishedRank - b.finishedRank);
+            const myRank = racers.player.finishedRank;
+
+            const trophyEl = document.getElementById('result-trophy');
+            const rankEl = document.getElementById('result-rank');
+            const descEl = document.getElementById('result-desc');
+
+            if (myRank === 1) {
+                trophyEl.innerText = "🏆";
+                rankEl.innerText = "우와! 1등 우승!";
+                descEl.innerText = "신호등도 잘 지키고 정말 빨랐어요! 최고예요!";
+            } else if (myRank === 2) {
+                trophyEl.innerText = "🥈";
+                rankEl.innerText = "멋져요! 2등 도착!";
+                descEl.innerText = "아슬아슬했어요! 다음엔 1등에 도전해 봐요!";
+            } else {
+                trophyEl.innerText = "🎖️";
+                rankEl.innerText = `${myRank}등으로 완주!`;
+                descEl.innerText = "끝까지 포기하지 않고 멋지게 달렸어요!";
+            }
+
+            const lb = document.getElementById('leaderboard');
+            lb.innerHTML = sortedRacers.map(r => `
+                <div class="flex items-center justify-between px-3 py-1.5 rounded-xl ${r.id === 'player' ? 'bg-yellow-200 font-bold border border-yellow-400' : 'bg-white'}">
+                    <div class="flex items-center gap-2">
+                        <span class="text-lg w-6">${r.finishedRank}등</span>
+                        <span class="text-2xl">${r.emoji}</span>
+                        <span class="text-gray-800">${r.name}</span>
+                    </div>
+                    ${r.id === 'player' ? '<span class="text-xs bg-amber-500 text-white px-2 py-0.5 rounded-full">나</span>' : ''}
+                </div>
+            `).join('');
+
+            document.getElementById('traffic-light').classList.add('traffic-hidden');
+            document.getElementById('center-alert').classList.add('hidden');
+            document.getElementById('result-screen').classList.remove('hidden');
+        }
+
+        function resetGame() {
+            document.getElementById('result-screen').classList.add('hidden');
+            startRace();
+        }
+
+        function showFloatingBanner(text) {
+            const badge = document.getElementById('status-text');
+            badge.innerText = text;
+            setTimeout(() => {
+                if (currentState === GAME_STATE.RUNNING || currentState === GAME_STATE.GREEN_GO) {
+                    badge.innerText = "힘차게 흔드세요!";
+                }
+            }, 1500);
+        }
+    </script>
+</body>
+</html>
